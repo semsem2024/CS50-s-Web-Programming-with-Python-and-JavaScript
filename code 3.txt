@@ -1,0 +1,228 @@
+code 3 :
+
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+
+
+class User(AbstractUser):
+    pass
+
+
+class Email(models.Model):
+    user = models.ForeignKey("User", on_delete=models.CASCADE, related_name="emails")
+    sender = models.ForeignKey("User", on_delete=models.PROTECT, related_name="emails_sent")
+    recipients = models.ManyToManyField("User", related_name="emails_received")
+    subject = models.CharField(max_length=255)
+    body = models.TextField()
+    timestamp = models.DateTimeField(auto_now_add=True)
+    read = models.BooleanField(default=False)
+    archived = models.BooleanField(default=False)
+
+    def serialize(self):
+        return {
+            "id": self.id,
+            "sender": self.sender.username,
+            "recipients": [u.username for u in self.recipients.all()],
+            "subject": self.subject,
+            "body": self.body,
+            "timestamp": self.timestamp.strftime("%b %d %Y, %I:%M %p"),
+            "read": self.read,
+            "archived": self.archived,
+        }
+import json
+from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth.decorators import login_required
+from django.http import JsonResponse, HttpResponseBadRequest
+from django.shortcuts import render
+from .models import User, Email
+
+
+def index(request):
+    return render(request, "mail/index.html")
+
+
+@login_required
+def compose(request):
+    if request.method != "POST":
+        return HttpResponseBadRequest("POST request required.")
+
+    data = json.loads(request.body)
+    recipients = data.get("recipients", "")
+    subject = data.get("subject", "")
+    body = data.get("body", "")
+
+    # Create email
+    email = Email.objects.create(
+        user=request.user,
+        sender=request.user,
+        subject=subject,
+        body=body
+    )
+    for username in recipients.split(","):
+        try:
+            recipient = User.objects.get(username=username.strip())
+            email.recipients.add(recipient)
+        except User.DoesNotExist:
+            return HttpResponseBadRequest("User not found.")
+    email.save()
+    return JsonResponse({"message": "Email sent successfully."}, status=201)
+
+
+@login_required
+def mailbox(request, mailbox):
+    if mailbox == "inbox":
+        emails = Email.objects.filter(recipients=request.user, archived=False)
+    elif mailbox == "sent":
+        emails = Email.objects.filter(sender=request.user)
+    elif mailbox == "archive":
+        emails = Email.objects.filter(recipients=request.user, archived=True)
+    else:
+        return HttpResponseBadRequest("Invalid mailbox.")
+    return JsonResponse([email.serialize() for email in emails.order_by("-timestamp")], safe=False)
+
+
+@login_required
+def email(request, email_id):
+    try:
+        email = Email.objects.get(pk=email_id, recipients=request.user) | Email.objects.get(pk=email_id, sender=request.user)
+    except:
+        return HttpResponseBadRequest("Email not found.")
+
+    if request.method == "GET":
+        return JsonResponse(email.serialize())
+
+    elif request.method == "PUT":
+        data = json.loads(request.body)
+        if "read" in data:
+            email.read = data["read"]
+        if "archived" in data:
+            email.archived = data["archived"]
+        email.save()
+        return JsonResponse({"message": "Updated."})
+from django.urls import path
+from . import views
+
+urlpatterns = [
+    path("", views.index, name="index"),
+    path("emails", views.compose, name="compose"),
+    path("emails/<int:email_id>", views.email, name="email"),
+    path("emails/<str:mailbox>", views.mailbox, name="mailbox"),
+]
+document.addEventListener('DOMContentLoaded', function() {
+  document.querySelector('#inbox').addEventListener('click', () => load_mailbox('inbox'));
+  document.querySelector('#sent').addEventListener('click', () => load_mailbox('sent'));
+  document.querySelector('#archived').addEventListener('click', () => load_mailbox('archive'));
+  document.querySelector('#compose').addEventListener('click', compose_email);
+
+  load_mailbox('inbox');
+});
+
+function compose_email() {
+  document.querySelector('#emails-view').style.display = 'none';
+  document.querySelector('#email-detail').style.display = 'none';
+  document.querySelector('#compose-view').style.display = 'block';
+
+  document.querySelector('#compose-recipients').value = '';
+  document.querySelector('#compose-subject').value = '';
+  document.querySelector('#compose-body').value = '';
+
+  document.querySelector('#compose-form').onsubmit = (e) => {
+    e.preventDefault();
+    fetch('/emails', {
+      method: 'POST',
+      body: JSON.stringify({
+        recipients: document.querySelector('#compose-recipients').value,
+        subject: document.querySelector('#compose-subject').value,
+        body: document.querySelector('#compose-body').value
+      })
+    })
+    .then(response => response.json())
+    .then(result => {
+      console.log(result);
+      load_mailbox('sent');
+    });
+  };
+}
+
+function load_mailbox(mailbox) {
+  document.querySelector('#emails-view').style.display = 'block';
+  document.querySelector('#compose-view').style.display = 'none';
+  document.querySelector('#email-detail').style.display = 'none';
+
+  document.querySelector('#emails-view').innerHTML = `<h3>${mailbox.charAt(0).toUpperCase() + mailbox.slice(1)}</h3>`;
+
+  fetch(`/emails/${mailbox}`)
+  .then(response => response.json())
+  .then(emails => {
+    emails.forEach(email => {
+      const element = document.createElement('div');
+      element.className = `email-item ${email.read ? 'read' : 'unread'}`;
+      element.innerHTML = `<strong>${email.sender}</strong> - ${email.subject} <span class="timestamp">${email.timestamp}</span>`;
+      element.addEventListener('click', () => load_email(email.id));
+      document.querySelector('#emails-view').append(element);
+    });
+  });
+}
+
+function load_email(id) {
+  fetch(`/emails/${id}`)
+  .then(response => response.json())
+  .then(email => {
+    document.querySelector('#emails-view').style.display = 'none';
+    document.querySelector('#compose-view').style.display = 'none';
+    document.querySelector('#email-detail').style.display = 'block';
+
+    document.querySelector('#email-detail').innerHTML = `
+      <p><strong>From:</strong> ${email.sender}</p>
+      <p><strong>To:</strong> ${email.recipients.join(', ')}</p>
+      <p><strong>Subject:</strong> ${email.subject}</p>
+      <p><strong>Timestamp:</strong> ${email.timestamp}</p>
+      <button id="reply">Reply</button>
+      <button id="archive">${email.archived ? "Unarchive" : "Archive"}</button>
+      <hr>
+      <p>${email.body}</p>
+    `;
+
+    fetch(`/emails/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ read: true })
+    });
+
+    document.querySelector('#archive').onclick = () => {
+      fetch(`/emails/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ archived: !email.archived })
+      })
+      .then(() => load_mailbox('inbox'));
+    };
+
+    document.querySelector('#reply').onclick = () => {
+      compose_email();
+      document.querySelector('#compose-recipients').value = email.sender;
+      document.querySelector('#compose-subject').value = email.subject.startsWith("Re:") ? email.subject : `Re: ${email.subject}`;
+      document.querySelector('#compose-body').value = `On ${email.timestamp}, ${email.sender} wrote:\n${email.body}\n\n`;
+    };
+  });
+}
+{% extends "mail/layout.html" %}
+
+{% block body %}
+  <div id="controls">
+    <button id="inbox">Inbox</button>
+    <button id="sent">Sent</button>
+    <button id="archived">Archived</button>
+    <button id="compose">Compose</button>
+  </div>
+
+  <div id="emails-view"></div>
+  <div id="compose-view" style="display: none;">
+    <form id="compose-form">
+      <input id="compose-recipients" placeholder="Recipients">
+      <input id="compose-subject" placeholder="Subject">
+      <textarea id="compose-body" placeholder="Body"></textarea>
+      <button type="submit">Send</button>
+    </form>
+  </div>
+  <div id="email-detail" style="display: none;"></div>
+{% endblock %}
+

@@ -1,0 +1,106 @@
+code 1 :
+
+import sys
+from collections import deque
+import heapq
+
+
+class Node:
+    def __init__(self, state, parent, action, cost=0):
+        self.state = state
+        self.parent = parent
+        self.action = action
+        self.cost = cost
+
+    def __lt__(self, other):
+        return self.cost < other.cost
+
+
+class Search:
+    def __init__(self, start, goal, neighbors):
+        self.start = start
+        self.goal = goal
+        self.neighbors = neighbors
+
+    def reconstruct_path(self, node):
+        path = []
+        while node.parent is not None:
+            path.append(node.action)
+            node = node.parent
+        path.reverse()
+        return path
+
+    def depth_first_search(self):
+        stack = [Node(self.start, None, None)]
+        explored = set()
+
+        while stack:
+            node = stack.pop()
+            if node.state == self.goal:
+                return self.reconstruct_path(node)
+
+            explored.add(node.state)
+            for action, state in self.neighbors(node.state):
+                if state not in explored:
+                    stack.append(Node(state, node, action))
+        return None
+
+    def breadth_first_search(self):
+        queue = deque([Node(self.start, None, None)])
+        explored = set()
+
+        while queue:
+            node = queue.popleft()
+            if node.state == self.goal:
+                return self.reconstruct_path(node)
+
+            explored.add(node.state)
+            for action, state in self.neighbors(node.state):
+                if state not in explored:
+                    explored.add(state)
+                    queue.append(Node(state, node, action))
+        return None
+
+    def astar_search(self, heuristic):
+        frontier = []
+        heapq.heappush(frontier, (0, Node(self.start, None, None, 0)))
+        explored = {}
+
+        while frontier:
+            _, node = heapq.heappop(frontier)
+
+            if node.state == self.goal:
+                return self.reconstruct_path(node)
+
+            if node.state in explored and explored[node.state] <= node.cost:
+                continue
+
+            explored[node.state] = node.cost
+            for action, state in self.neighbors(node.state):
+                new_cost = node.cost + 1
+                heapq.heappush(frontier, (new_cost + heuristic(state, self.goal),
+                                          Node(state, node, action, new_cost)))
+        return None
+
+
+# Example usage (with a simple grid)
+def neighbors(state):
+    x, y = state
+    results = []
+    for dx, dy, action in [(0, 1, "down"), (0, -1, "up"), (1, 0, "right"), (-1, 0, "left")]:
+        results.append((action, (x + dx, y + dy)))
+    return results
+
+
+def heuristic(a, b):
+    return abs(a[0] - b[0]) + abs(a[1] - b[1])  # Manhattan distance
+
+
+if __name__ == "__main__":
+    start = (0, 0)
+    goal = (3, 3)
+    search = Search(start, goal, neighbors)
+
+    print("DFS:", search.depth_first_search())
+    print("BFS:", search.breadth_first_search())
+    print("A* :", search.astar_search(heuristic))

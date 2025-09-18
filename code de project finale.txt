@@ -1,0 +1,368 @@
+code de project finale :
+
+# capstone.py
+# Simple Capstone: Task Manager (single-file Flask app)
+# Run: pip install flask sqlalchemy
+# Then: python capstone.py
+from flask import Flask, render_template_string, request, redirect, url_for, session, flash, g
+from werkzeug.security import generate_password_hash, check_password_hash
+from datetime import datetime
+from sqlalchemy import create_engine, Column, Integer, String, Text, Boolean, DateTime, ForeignKey
+from sqlalchemy.orm import declarative_base, sessionmaker, relationship, scoped_session
+import os
+
+# --- App & DB setup ---
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = "sqlite:///" + os.path.join(BASE_DIR, "capstone.db")
+engine = create_engine(DB_PATH, connect_args={"check_same_thread": False}, echo=False)
+Base = declarative_base()
+SessionLocal = scoped_session(sessionmaker(bind=engine))
+
+app = Flask(__name__)
+app.secret_key = "replace-this-with-a-secure-random-key"
+
+# --- Models ---
+class User(Base):
+    __tablename__ = "users"
+    id = Column(Integer, primary_key=True)
+    username = Column(String(150), unique=True, nullable=False)
+    password_hash = Column(String(300), nullable=False)
+    tasks = relationship("Task", back_populates="owner", cascade="all, delete-orphan")
+
+class Task(Base):
+    __tablename__ = "tasks"
+    id = Column(Integer, primary_key=True)
+    title = Column(String(200), nullable=False)
+    description = Column(Text, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    due = Column(DateTime, nullable=True)
+    category = Column(String(100), default="General")
+    completed = Column(Boolean, default=False)
+    owner_id = Column(Integer, ForeignKey("users.id"))
+    owner = relationship("User", back_populates="tasks")
+
+Base.metadata.create_all(engine)
+
+# --- Templates (render_template_string for single-file) ---
+layout = """
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Capstone Task Manager</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    .due-soon { border-left: 4px solid #f0ad4e; padding-left: 10px; }
+    .overdue { border-left: 4px solid #d9534f; padding-left: 10px; }
+  </style>
+</head>
+<body class="bg-light">
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark">
+  <div class="container-fluid">
+    <a class="navbar-brand" href="{{ url_for('index') }}">TaskManager</a>
+    <div class="collapse navbar-collapse">
+      <ul class="navbar-nav ms-auto">
+        {% if g.user %}
+          <li class="nav-item"><a class="nav-link" href="{{ url_for('index') }}">My Tasks</a></li>
+          <li class="nav-item"><a class="nav-link" href="{{ url_for('create') }}">New Task</a></li>
+          <li class="nav-item"><a class="nav-link" href="{{ url_for('logout') }}">Logout ({{ g.user.username }})</a></li>
+        {% else %}
+          <li class="nav-item"><a class="nav-link" href="{{ url_for('login') }}">Login</a></li>
+          <li class="nav-item"><a class="nav-link" href="{{ url_for('register') }}">Register</a></li>
+        {% endif %}
+      </ul>
+    </div>
+  </div>
+</nav>
+<div class="container my-4">
+  {% with messages = get_flashed_messages() %}
+    {% if messages %}
+      {% for m in messages %}
+        <div class="alert alert-info">{{ m }}</div>
+      {% endfor %}
+    {% endif %}
+  {% endwith %}
+  {% block body %}{% endblock %}
+</div>
+</body>
+</html>
+"""
+
+index_t = """
+{% extends layout %}
+{% block body %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h2>My Tasks</h2>
+  <form class="d-flex" method="get" action="{{ url_for('index') }}">
+    <input class="form-control me-2" name="q" placeholder="Search title/desc" value="{{ request.args.get('q','') }}">
+    <select class="form-select me-2" name="category">
+      <option value="">All categories</option>
+      {% for cat in categories %}
+        <option value="{{ cat }}" {% if cat==request.args.get('category') %}selected{% endif %}>{{ cat }}</option>
+      {% endfor %}
+    </select>
+    <button class="btn btn-outline-primary">Filter</button>
+  </form>
+</div>
+
+{% if not g.user %}
+  <div class="alert alert-warning">Please <a href="{{ url_for('login') }}">login</a> to manage tasks.</div>
+{% else %}
+  <div class="row">
+    <div class="col-md-8">
+      {% if tasks %}
+        {% for t in tasks %}
+          {% set cls = "" %}
+          {% if t.due %}
+            {% if t.due < now and not t.completed %}{% set cls = "overdue" %}
+            {% elif (t.due - now).days <= 2 and not t.completed %}{% set cls = "due-soon" %}{% endif %}
+          {% endif %}
+          <div class="card mb-2 {{ cls }}">
+            <div class="card-body">
+              <div class="d-flex justify-content-between">
+                <div>
+                  <h5 class="card-title">{{ t.title }} {% if t.completed %}<span class="badge bg-success">Done</span>{% endif %}</h5>
+                  <h6 class="card-subtitle mb-2 text-muted">{{ t.category }} • Created {{ t.created_at.strftime('%Y-%m-%d') }}</h6>
+                </div>
+                <div class="text-end">
+                  {% if t.due %}<small>Due: {{ t.due.strftime('%Y-%m-%d') }}</small><br>{% endif %}
+                  <a href="{{ url_for('toggle', task_id=t.id) }}" class="btn btn-sm btn-outline-success mt-1">{% if t.completed %}Unmark{% else %}Complete{% endif %}</a>
+                  <a href="{{ url_for('edit', task_id=t.id) }}" class="btn btn-sm btn-outline-secondary mt-1">Edit</a>
+                  <a href="{{ url_for('delete', task_id=t.id) }}" class="btn btn-sm btn-outline-danger mt-1" onclick="return confirm('Delete task?')">Delete</a>
+                </div>
+              </div>
+              {% if t.description %}<p class="card-text mt-2">{{ t.description }}</p>{% endif %}
+            </div>
+          </div>
+        {% endfor %}
+      {% else %}
+        <div class="alert alert-secondary">No tasks yet. Create one!</div>
+      {% endif %}
+    </div>
+    <div class="col-md-4">
+      <div class="card p-3">
+        <h5>Stats</h5>
+        <p>Total: <strong>{{ stats.total }}</strong></p>
+        <p>Completed: <strong>{{ stats.completed }}</strong></p>
+        <p>Pending: <strong>{{ stats.pending }}</strong></p>
+        <p>Overdue: <strong>{{ stats.overdue }}</strong></p>
+      </div>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}
+"""
+
+auth_t = """
+{% extends layout %}
+{% block body %}
+<div class="row justify-content-center">
+  <div class="col-md-6">
+    <h3>{{ title }}</h3>
+    <form method="post">
+      {% if title=='Register' %}
+        <div class="mb-3"><label>Username</label><input class="form-control" name="username" required></div>
+        <div class="mb-3"><label>Password</label><input type="password" class="form-control" name="password" required></div>
+        <div class="mb-3"><label>Confirm</label><input type="password" class="form-control" name="confirm" required></div>
+      {% else %}
+        <div class="mb-3"><label>Username</label><input class="form-control" name="username" required></div>
+        <div class="mb-3"><label>Password</label><input type="password" class="form-control" name="password" required></div>
+      {% endif %}
+      <button class="btn btn-primary">Submit</button>
+    </form>
+  </div>
+</div>
+{% endblock %}
+"""
+
+create_t = """
+{% extends layout %}
+{% block body %}
+<h3>{{ title }}</h3>
+<form method="post">
+  <div class="mb-3"><label>Title</label><input class="form-control" name="title" value="{{ task.title if task else '' }}" required></div>
+  <div class="mb-3"><label>Category</label><input class="form-control" name="category" value="{{ task.category if task else '' }}"></div>
+  <div class="mb-3"><label>Due (YYYY-MM-DD)</label><input class="form-control" name="due" value="{{ task.due.strftime('%Y-%m-%d') if task and task.due else '' }}"></div>
+  <div class="mb-3"><label>Description</label><textarea class="form-control" name="description">{{ task.description if task else '' }}</textarea></div>
+  <button class="btn btn-success">Save</button>
+  <a href="{{ url_for('index') }}" class="btn btn-secondary">Cancel</a>
+</form>
+{% endblock %}
+"""
+
+# --- Helpers & auth ---
+@app.before_request
+def load_user():
+    g.db = SessionLocal()
+    g.user = None
+    uid = session.get("user_id")
+    if uid:
+        g.user = g.db.query(User).filter_by(id=uid).first()
+
+@app.teardown_request
+def close_session(exception=None):
+    try:
+        SessionLocal.remove()
+    except:
+        pass
+
+def login_user(user):
+    session.clear()
+    session["user_id"] = user.id
+
+def require_login():
+    if not g.user:
+        flash("Please login first.")
+        return redirect(url_for('login'))
+
+# --- Routes ---
+@app.route("/")
+def index():
+    if not g.user:
+        tasks = []
+        categories = []
+        stats = {"total":0,"completed":0,"pending":0,"overdue":0}
+        now = datetime.utcnow()
+        return render_template_string(index_t, layout=layout, tasks=tasks, categories=categories, stats=stats, now=now)
+    q = request.args.get("q","").strip()
+    category_filter = request.args.get("category","").strip()
+    db = g.db
+    query = db.query(Task).filter(Task.owner==g.user)
+    if q:
+        query = query.filter((Task.title.ilike(f"%{q}%")) | (Task.description.ilike(f"%{q}%")))
+    if category_filter:
+        query = query.filter(Task.category==category_filter)
+    tasks = query.order_by(Task.due.is_(None), Task.due).all()
+    # stats
+    now = datetime.utcnow()
+    total = db.query(Task).filter(Task.owner==g.user).count()
+    completed = db.query(Task).filter(Task.owner==g.user, Task.completed==True).count()
+    pending = total - completed
+    overdue = db.query(Task).filter(Task.owner==g.user, Task.completed==False, Task.due!=None, Task.due < now).count()
+    categories = [c[0] for c in db.query(Task.category).filter(Task.owner==g.user).distinct().all()]
+    stats = {"total":total,"completed":completed,"pending":pending,"overdue":overdue}
+    return render_template_string(index_t, layout=layout, tasks=tasks, categories=categories, stats=stats, now=now)
+
+@app.route("/register", methods=["GET","POST"])
+def register():
+    if request.method=="POST":
+        username = request.form["username"].strip()
+        password = request.form["password"]
+        confirm = request.form.get("confirm")
+        if not username or not password:
+            flash("Missing fields.")
+            return redirect(url_for("register"))
+        if password != confirm:
+            flash("Passwords do not match.")
+            return redirect(url_for("register"))
+        db = g.db
+        if db.query(User).filter_by(username=username).first():
+            flash("Username taken.")
+            return redirect(url_for("register"))
+        user = User(username=username, password_hash=generate_password_hash(password))
+        db.add(user); db.commit()
+        login_user(user)
+        flash("Registered and logged in.")
+        return redirect(url_for("index"))
+    return render_template_string(auth_t, layout=layout, title="Register")
+
+@app.route("/login", methods=["GET","POST"])
+def login():
+    if request.method=="POST":
+        username = request.form["username"].strip()
+        password = request.form["password"]
+        db = g.db
+        user = db.query(User).filter_by(username=username).first()
+        if not user or not check_password_hash(user.password_hash, password):
+            flash("Invalid credentials.")
+            return redirect(url_for("login"))
+        login_user(user)
+        flash("Logged in.")
+        return redirect(url_for("index"))
+    return render_template_string(auth_t, layout=layout, title="Login")
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    flash("Logged out.")
+    return redirect(url_for("index"))
+
+@app.route("/create", methods=["GET","POST"])
+def create():
+    if not g.user:
+        return redirect(url_for("login"))
+    if request.method=="POST":
+        title = request.form["title"].strip()
+        category = request.form.get("category","General").strip() or "General"
+        due_raw = request.form.get("due","").strip()
+        desc = request.form.get("description","").strip()
+        due = None
+        if due_raw:
+            try:
+                due = datetime.strptime(due_raw, "%Y-%m-%d")
+            except:
+                flash("Invalid due format.")
+                return redirect(url_for("create"))
+        task = Task(title=title, description=desc, due=due, category=category, owner=g.user)
+        g.db.add(task); g.db.commit()
+        flash("Task created.")
+        return redirect(url_for("index"))
+    return render_template_string(create_t, layout=layout, title="Create Task", task=None)
+
+@app.route("/edit/<int:task_id>", methods=["GET","POST"])
+def edit(task_id):
+    if not g.user:
+        return redirect(url_for("login"))
+    task = g.db.query(Task).filter_by(id=task_id, owner=g.user).first()
+    if not task:
+        flash("Task not found.")
+        return redirect(url_for("index"))
+    if request.method=="POST":
+        task.title = request.form["title"].strip()
+        task.category = request.form.get("category","General").strip() or "General"
+        due_raw = request.form.get("due","").strip()
+        if due_raw:
+            try:
+                task.due = datetime.strptime(due_raw, "%Y-%m-%d")
+            except:
+                flash("Invalid due format.")
+                return redirect(url_for("edit", task_id=task_id))
+        else:
+            task.due = None
+        task.description = request.form.get("description","").strip()
+        g.db.commit()
+        flash("Task updated.")
+        return redirect(url_for("index"))
+    return render_template_string(create_t, layout=layout, title="Edit Task", task=task)
+
+@app.route("/toggle/<int:task_id>")
+def toggle(task_id):
+    if not g.user:
+        return redirect(url_for("login"))
+    task = g.db.query(Task).filter_by(id=task_id, owner=g.user).first()
+    if task:
+        task.completed = not task.completed
+        g.db.commit()
+        flash("Task updated.")
+    return redirect(url_for("index"))
+
+@app.route("/delete/<int:task_id>")
+def delete(task_id):
+    if not g.user:
+        return redirect(url_for("login"))
+    task = g.db.query(Task).filter_by(id=task_id, owner=g.user).first()
+    if task:
+        g.db.delete(task)
+        g.db.commit()
+        flash("Task deleted.")
+    return redirect(url_for("index"))
+
+# --- Run ---
+if __name__ == "__main__":
+    # create a quick default user for convenience if no users exist
+    db = SessionLocal()
+    if not db.query(User).first():
+        demo = User(username="demo", password_hash=generate_password_hash("demo"))
+        db.add(demo); db.commit()
+    SessionLocal.remove()
+    app.run(debug=True)

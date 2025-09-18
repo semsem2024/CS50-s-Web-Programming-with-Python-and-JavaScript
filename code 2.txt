@@ -1,0 +1,168 @@
+code 2 :
+
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+
+
+class User(AbstractUser):
+    pass
+
+
+class Category(models.Model):
+    name = models.CharField(max_length=64)
+
+    def __str__(self):
+        return self.name
+
+
+class Listing(models.Model):
+    title = models.CharField(max_length=64)
+    description = models.TextField()
+    starting_bid = models.DecimalField(max_digits=10, decimal_places=2)
+    current_price = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    image_url = models.URLField(blank=True, null=True)
+    is_active = models.BooleanField(default=True)
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name="listings")
+    category = models.ForeignKey(Category, on_delete=models.SET_NULL, null=True, blank=True)
+    watchlist = models.ManyToManyField(User, blank=True, related_name="watchlist")
+
+    def __str__(self):
+        return f"{self.title} (${self.current_price})"
+
+
+class Bid(models.Model):
+    listing = models.ForeignKey(Listing, on_delete=models.CASCADE, related_name="bids")
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+
+    def __str__(self):
+        return f"{self.user} bid {self.amount} on {self.listing}"
+
+
+class Comment(models.Model):
+    listing = models.ForeignKey(Listing, on_delete=models.CASCADE, related_name="comments")
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    text = models.TextField()
+
+    def __str__(self):
+        return f"{self.user} on {self.listing}: {self.text}"
+from django.shortcuts import render, redirect, get_object_or_404
+from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth.decorators import login_required
+from django import forms
+from .models import User, Listing, Bid, Comment, Category
+
+
+class ListingForm(forms.ModelForm):
+    class Meta:
+        model = Listing
+        fields = ["title", "description", "starting_bid", "image_url", "category"]
+
+
+class BidForm(forms.Form):
+    bid = forms.DecimalField(max_digits=10, decimal_places=2)
+
+
+class CommentForm(forms.Form):
+    text = forms.CharField(widget=forms.Textarea)
+
+
+def index(request):
+    return render(request, "auctions/index.html", {
+        "listings": Listing.objects.filter(is_active=True)
+    })
+
+
+@login_required
+def create_listing(request):
+    if request.method == "POST":
+        form = ListingForm(request.POST)
+        if form.is_valid():
+            listing = form.save(commit=False)
+            listing.owner = request.user
+            listing.current_price = listing.starting_bid
+            listing.save()
+            return redirect("index")
+    else:
+        form = ListingForm()
+    return render(request, "auctions/create.html", {"form": form})
+
+
+def listing(request, listing_id):
+    listing = get_object_or_404(Listing, pk=listing_id)
+    return render(request, "auctions/listing.html", {
+        "listing": listing,
+        "bid_form": BidForm(),
+        "comment_form": CommentForm(),
+        "in_watchlist": request.user in listing.watchlist.all() if request.user.is_authenticated else False
+    })
+
+
+@login_required
+def add_bid(request, listing_id):
+    listing = get_object_or_404(Listing, pk=listing_id)
+    form = BidForm(request.POST)
+    if form.is_valid():
+        bid = form.cleaned_data["bid"]
+        if bid > listing.current_price:
+            listing.current_price = bid
+            listing.save()
+            Bid.objects.create(listing=listing, user=request.user, amount=bid)
+    return redirect("listing", listing_id=listing_id)
+
+
+@login_required
+def add_comment(request, listing_id):
+    listing = get_object_or_404(Listing, pk=listing_id)
+    form = CommentForm(request.POST)
+    if form.is_valid():
+        Comment.objects.create(listing=listing, user=request.user, text=form.cleaned_data["text"])
+    return redirect("listing", listing_id=listing_id)
+
+
+@login_required
+def toggle_watchlist(request, listing_id):
+    listing = get_object_or_404(Listing, pk=listing_id)
+    if request.user in listing.watchlist.all():
+        listing.watchlist.remove(request.user)
+    else:
+        listing.watchlist.add(request.user)
+    return redirect("listing", listing_id=listing_id)
+
+
+@login_required
+def close_listing(request, listing_id):
+    listing = get_object_or_404(Listing, pk=listing_id)
+    if request.user == listing.owner:
+        listing.is_active = False
+        listing.save()
+    return redirect("listing", listing_id=listing_id)
+
+
+def categories(request):
+    return render(request, "auctions/categories.html", {
+        "categories": Category.objects.all()
+    })
+
+
+def category_listings(request, category_id):
+    category = get_object_or_404(Category, pk=category_id)
+    return render(request, "auctions/category_listings.html", {
+        "category": category,
+        "listings": Listing.objects.filter(category=category, is_active=True)
+    })
+from django.urls import path
+from . import views
+
+urlpatterns = [
+    path("", views.index, name="index"),
+    path("create", views.create_listing, name="create"),
+    path("listing/<int:listing_id>", views.listing, name="listing"),
+    path("bid/<int:listing_id>", views.add_bid, name="add_bid"),
+    path("comment/<int:listing_id>", views.add_comment, name="add_comment"),
+    path("watchlist/<int:listing_id>", views.toggle_watchlist, name="toggle_watchlist"),
+    path("close/<int:listing_id>", views.close_listing, name="close_listing"),
+    path("categories", views.categories, name="categories"),
+    path("categories/<int:category_id>", views.category_listings, name="category_listings"),
+]
+

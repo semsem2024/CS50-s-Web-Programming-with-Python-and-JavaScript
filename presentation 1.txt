@@ -1,0 +1,17 @@
+presentation 1 :
+ 
+Ce projet résout le problème de la création d'une encyclopédie en ligne qui ressemble à Wikipédia.
+
+Il permet aux utilisateurs de :
+
+Voir des pages (le texte au format Markdown est affiché en HTML).
+
+Rechercher des articles.
+
+Créer de nouvelles pages.
+
+Modifier des pages existantes.
+
+Visiter une page au hasard.
+
+Ce programme fonctionne en stockant chaque article comme un fichier Markdown, en utilisant des vues Django pour gérer les demandes des utilisateurs et en affichant des modèles (templates) pour l'interface.

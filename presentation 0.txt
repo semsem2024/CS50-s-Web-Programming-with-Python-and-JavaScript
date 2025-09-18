@@ -1,0 +1,41 @@
+presentation 0 :
+ 
+Ce programme résout le problème de recherche de chemin : trouver une séquence d'étapes d'un point de départ à un point d'arrivée.
+
+Il le fait en implémentant trois algorithmes :
+
+**DFS (Recherche en profondeur)** → explore en profondeur avant de revenir en arrière.
+**BFS (Recherche en largeur)** → trouve le chemin le plus court en explorant niveau par niveau.
+**A\* (Recherche A-star)** → utilise une heuristique pour trouver un chemin optimal et efficace.
+
+👉 Exemple : Si le départ est (0,0) et l'arrivée est (3,3), le programme affichera les mouvements nécessaires pour atteindre l'objectif.
+
+import sys
+from collections import deque
+import heapq
+
+
+class Node:
+    def __init__(self, state, parent, action, cost=0):
+        self.state = state
+        self.parent = parent
+        self.action = action
+        self.cost = cost
+
+    def __lt__(self, other):
+        return self.cost < other.cost
+
+
+class Search:
+    def __init__(self, start, goal, neighbors):
+        self.start = start
+        self.goal = goal
+        self.neighbors = neighbors
+
+    def reconstruct_path(self, node):
+        path = []
+        while node.parent is not None:
+            path.append(node.action)
+            node = node.parent
+        path.reverse()
+        return path

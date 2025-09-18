@@ -1,0 +1,186 @@
+code 4 :
+
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+
+
+class User(AbstractUser):
+    following = models.ManyToManyField("self", symmetrical=False, related_name="followers", blank=True)
+
+
+class Post(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="posts")
+    content = models.TextField(max_length=280)
+    timestamp = models.DateTimeField(auto_now_add=True)
+    likes = models.ManyToManyField(User, related_name="liked_posts", blank=True)
+
+    def serialize(self):
+        return {
+            "id": self.id,
+            "user": self.user.username,
+            "content": self.content,
+            "timestamp": self.timestamp.strftime("%b %d %Y, %I:%M %p"),
+            "likes": self.likes.count()
+        }
+
+    def __str__(self):
+        return f"{self.user}: {self.content[:30]}"
+import json
+from django.core.paginator import Paginator
+from django.http import JsonResponse, HttpResponseBadRequest
+from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth.decorators import login_required
+from django.shortcuts import render, get_object_or_404
+from .models import User, Post
+
+
+def index(request):
+    return render(request, "network/index.html")
+
+
+@login_required
+def posts(request):
+    if request.method == "POST":
+        data = json.loads(request.body)
+        content = data.get("content", "")
+        if content.strip() == "":
+            return HttpResponseBadRequest("Content required.")
+        post = Post.objects.create(user=request.user, content=content)
+        return JsonResponse(post.serialize(), status=201)
+
+    all_posts = Post.objects.all().order_by("-timestamp")
+    paginator = Paginator(all_posts, 10)
+    page_number = request.GET.get("page", 1)
+    page_obj = paginator.get_page(page_number)
+    return JsonResponse([post.serialize() for post in page_obj], safe=False)
+
+
+@login_required
+def post_detail(request, post_id):
+    post = get_object_or_404(Post, pk=post_id)
+
+    if request.method == "PUT":
+        data = json.loads(request.body)
+        if "content" in data and request.user == post.user:
+            post.content = data["content"]
+        if "like" in data:
+            if data["like"]:
+                post.likes.add(request.user)
+            else:
+                post.likes.remove(request.user)
+        post.save()
+        return JsonResponse(post.serialize())
+
+    return JsonResponse(post.serialize())
+
+
+@login_required
+def profile(request, username):
+    user = get_object_or_404(User, username=username)
+    posts = user.posts.all().order_by("-timestamp")
+    paginator = Paginator(posts, 10)
+    page_number = request.GET.get("page", 1)
+    page_obj = paginator.get_page(page_number)
+
+    return JsonResponse({
+        "username": user.username,
+        "followers": user.followers.count(),
+        "following": user.following.count(),
+        "posts": [post.serialize() for post in page_obj]
+    })
+
+
+@login_required
+def follow(request, username):
+    target = get_object_or_404(User, username=username)
+    if request.user == target:
+        return HttpResponseBadRequest("Cannot follow yourself.")
+
+    if request.user in target.followers.all():
+        target.followers.remove(request.user)
+    else:
+        target.followers.add(request.user)
+    return JsonResponse({
+        "followers": target.followers.count(),
+        "following": target.following.count()
+    })
+from django.urls import path
+from . import views
+
+urlpatterns = [
+    path("", views.index, name="index"),
+    path("posts", views.posts, name="posts"),
+    path("posts/<int:post_id>", views.post_detail, name="post_detail"),
+    path("profile/<str:username>", views.profile, name="profile"),
+    path("follow/<str:username>", views.follow, name="follow"),
+]
+document.addEventListener('DOMContentLoaded', function() {
+  load_posts();
+
+  document.querySelector('#new-post-form').onsubmit = e => {
+    e.preventDefault();
+    fetch('/posts', {
+      method: 'POST',
+      body: JSON.stringify({
+        content: document.querySelector('#new-post').value
+      })
+    })
+    .then(response => response.json())
+    .then(post => {
+      console.log(post);
+      document.querySelector('#new-post').value = '';
+      load_posts();
+    });
+  };
+});
+
+function load_posts(page=1) {
+  fetch(`/posts?page=${page}`)
+  .then(response => response.json())
+  .then(posts => {
+    const container = document.querySelector('#posts');
+    container.innerHTML = '';
+    posts.forEach(post => {
+      const element = document.createElement('div');
+      element.className = "post";
+      element.innerHTML = `
+        <strong>${post.user}</strong> (${post.timestamp})<br>
+        <span id="content-${post.id}">${post.content}</span><br>
+        <button onclick="toggle_like(${post.id})">❤️ ${post.likes}</button>
+        <button onclick="edit_post(${post.id}, '${post.content}')">Edit</button>
+      `;
+      container.append(element);
+    });
+  });
+}
+
+function toggle_like(post_id) {
+  fetch(`/posts/${post_id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ like: true })
+  })
+  .then(() => load_posts());
+}
+
+function edit_post(post_id, content) {
+  const newContent = prompt("Edit your post:", content);
+  if (newContent) {
+    fetch(`/posts/${post_id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ content: newContent })
+    })
+    .then(() => load_posts());
+  }
+}
+{% extends "network/layout.html" %}
+
+{% block body %}
+  <h2>All Posts</h2>
+  <form id="new-post-form">
+    <textarea id="new-post" placeholder="What's happening?"></textarea>
+    <button type="submit">Post</button>
+  </form>
+  <div id="posts"></div>
+{% endblock %}
+
+

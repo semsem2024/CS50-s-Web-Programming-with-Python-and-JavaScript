@@ -1,0 +1,5 @@
+presentation de project final :
+
+Ce que le programme résout : Ce programme est un gestionnaire de tâches personnel qui permet de créer, modifier, planifier et classer des tâches, et de les marquer comme terminées. Il gère les comptes par utilisateur et fournit des statistiques simples (nombre total de tâches, terminées, en retard).
+
+Comment il y parvient : Il s'agit d'une application Flask dans un seul fichier qui utilise SQLite (via SQLAlchemy) pour stocker les utilisateurs et les tâches. Les routes gèrent l'inscription, la connexion et les opérations CRUD (créer, lire, modifier, supprimer), tandis que les modèles (templates) affichent l'interface utilisateur et permettent de filtrer, rechercher et marquer des tâches comme terminées.

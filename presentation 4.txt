@@ -1,0 +1,33 @@
+presentation 4 :
+ 
+Ce projet résout le problème de la création d'une plateforme de réseau social qui ressemble à Twitter.
+
+Il permet aux utilisateurs de :
+
+Créer des publications.
+
+Modifier leurs propres publications.
+
+Aimer ou ne plus aimer des publications.
+
+Suivre ou ne plus suivre d'autres utilisateurs.
+
+Voir les profils avec le nombre d'abonnés et d'abonnements.
+
+Avoir une pagination des publications (10 par page).
+
+Ce programme fonctionne en utilisant Django pour les API côté serveur (en JSON) et JavaScript pour mettre à jour la page de manière dynamique, comme une application à page unique (SPA).
+
+
+
+
+
+
+
+
+
+
+
+
+Tools
+

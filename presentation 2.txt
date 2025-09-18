@@ -1,0 +1,14 @@
+presentation 1 :
+ 
+📝 **Brève explication**
+
+Ce projet résout le problème de la création d'une plateforme d'enchères en ligne, comme eBay.
+
+Il permet aux utilisateurs de :
+* Créer des annonces avec des enchères et des catégories.
+* Placer des enchères (qui doivent être supérieures à l'enchère actuelle).
+* Ajouter ou retirer des annonces de leur liste de suivi.
+* Commenter les annonces.
+* Clôturer des enchères et désigner un gagnant.
+
+Ce programme fonctionne avec des modèles Django pour gérer les utilisateurs, les annonces, les enchères, les commentaires et les catégories, ainsi que des modèles (templates) pour l'interface.
